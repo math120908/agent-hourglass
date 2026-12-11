@@ -18,8 +18,12 @@ struct HomeGridLayoutTests {
     }
 
     @Test func narrowRegularWindowFallsBackToOneColumn() {
-        #expect(HomeGridLayout.columns(width: 0, sizeClass: .regular, spacing: 10) == 1)
         #expect(HomeGridLayout.columns(width: 600, sizeClass: .regular, spacing: 10) == 1)
+    }
+
+    @Test func unmeasuredWidthStartsAtTwoOnRegular() {
+        #expect(HomeGridLayout.columns(width: 0, sizeClass: .regular, spacing: 10) == 2)
+        #expect(HomeGridLayout.columns(width: 0, sizeClass: .compact, spacing: 10) == 1)
     }
 
     @Test func maxContentWidthCapsEachCard() {
