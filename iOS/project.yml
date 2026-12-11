@@ -24,8 +24,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cc.kuoc.agent-hourglass.ios
-        # iPhone only. Per target: XcodeGen's iOS target preset sets "1,2", which overrides project settings.
-        TARGETED_DEVICE_FAMILY: "1"
+        # iPhone and iPad, set per target like XcodeGen's iOS preset.
+        TARGETED_DEVICE_FAMILY: "1,2"
         GIT_COMMIT: unknown
         PRODUCT_NAME: AgentHourglass
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -41,7 +41,13 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        # iPhone stays portrait; iPad rotates freely and keeps multitasking (no UIRequiresFullScreen).
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
         GitCommit: $(GIT_COMMIT)
         AHKeychainAccessGroup: $(TeamIdentifierPrefix)cc.kuoc.agent-hourglass.shared
@@ -68,8 +74,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cc.kuoc.agent-hourglass.ios.widget
-        # iPhone only. Per target: XcodeGen's iOS target preset sets "1,2", which overrides project settings.
-        TARGETED_DEVICE_FAMILY: "1"
+        # iPhone and iPad, set per target like XcodeGen's iOS preset.
+        TARGETED_DEVICE_FAMILY: "1,2"
     dependencies:
       - package: UsageCore
         product: UsageCore
