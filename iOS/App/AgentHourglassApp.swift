@@ -36,7 +36,9 @@ struct AgentHourglassApp: App {
                     }
                 }
                 .sheet(isPresented: $showSettings) {
-                    SettingsView(model: model, display: model.displayStore, themes: themeStore, radar: radar)
+                    NavigationStack {
+                        SettingsView(model: model, display: model.displayStore, themes: themeStore, radar: radar)
+                    }
                 }
                 .appTheme(themeStore.theme)
                 .environment(\.displaySettings, model.displayStore.settings)
