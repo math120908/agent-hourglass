@@ -52,7 +52,9 @@ struct HomeContent: View {
     var calendar: Calendar = .current
 
     @Environment(\.appTheme) private var theme
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var collapsed: Set<AccountID> = []
+    @State private var containerWidth: CGFloat = 0
 
     var body: some View {
         NavigationStack {
@@ -98,47 +100,92 @@ struct HomeContent: View {
                             cards
                         }
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, HomeGridLayout.horizontalPadding)
                     .padding(.bottom, 24)
+                    .modifier(ReadableWidth(maxWidth: maxContentWidth))
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
                 .refreshable { await refresh() }
     }
 
+    /// Regular width (iPad full screen or a wide window); compact keeps the iPhone column as is.
+    private var isWide: Bool { sizeClass == .regular }
+    private var gridSpacing: CGFloat { theme == .glass ? 10 : 24 }
+    private var maxContentWidth: CGFloat? {
+        isWide ? HomeGridLayout.maxContentWidth(columns: columnCount, spacing: gridSpacing) : nil
+    }
+    private var columnCount: Int {
+        HomeGridLayout.columns(width: containerWidth, sizeClass: sizeClass, spacing: gridSpacing)
+    }
+
     @ViewBuilder private var cards: some View {
+        if isWide {
+            gridCards(columns: columnCount)
+        } else {
+            stackedCards
+        }
+    }
+
+    @ViewBuilder private var stackedCards: some View {
         if theme == .glass {
             VStack(spacing: 10) {
                 ForEach(entries, id: \.id) { e in
-                    GlassAccountCard(
-                        entry: e,
-                        snapshot: state.snapshots[e.id],
-                        status: state.statuses[e.id] ?? .noData,
-                        settings: settings,
-                        now: now,
-                        isExpanded: expanded(e.id),
-                        actions: actions(e),
-                        calendar: calendar
-                    )
-                    .id(e.id)
+                    glassCard(e)
                 }
             }
         } else {
             VStack(spacing: 0) {
                 ForEach(Array(entries.enumerated()), id: \.element.id) { i, e in
                     if i > 0 { Divider() }
-                    InstrumentAccountRow(
-                        entry: e,
-                        snapshot: state.snapshots[e.id],
-                        status: state.statuses[e.id] ?? .noData,
-                        settings: settings,
-                        now: now,
-                        isExpanded: expanded(e.id),
-                        actions: actions(e),
-                        calendar: calendar
-                    )
-                    .id(e.id)
+                    instrumentRow(e)
                 }
             }
         }
+    }
+
+    /// Cards fill rows left to right, top aligned; Instrument keeps hairlines between rows.
+    private func gridCards(columns n: Int) -> some View {
+        let items = Array(repeating: GridItem(.flexible(), spacing: gridSpacing, alignment: .top), count: n)
+        return LazyVGrid(columns: items, alignment: .leading, spacing: theme == .glass ? gridSpacing : 0) {
+            ForEach(Array(entries.enumerated()), id: \.element.id) { i, e in
+                if theme == .glass {
+                    glassCard(e)
+                } else {
+                    VStack(spacing: 0) {
+                        if i >= n { Divider() }
+                        instrumentRow(e)
+                    }
+                }
+            }
+        }
+    }
+
+    private func glassCard(_ e: AccountEntry) -> some View {
+        GlassAccountCard(
+            entry: e,
+            snapshot: state.snapshots[e.id],
+            status: state.statuses[e.id] ?? .noData,
+            settings: settings,
+            now: now,
+            isExpanded: expanded(e.id),
+            actions: actions(e),
+            calendar: calendar
+        )
+        .id(e.id)
+    }
+
+    private func instrumentRow(_ e: AccountEntry) -> some View {
+        InstrumentAccountRow(
+            entry: e,
+            snapshot: state.snapshots[e.id],
+            status: state.statuses[e.id] ?? .noData,
+            settings: settings,
+            now: now,
+            isExpanded: expanded(e.id),
+            actions: actions(e),
+            calendar: calendar
+        )
+        .id(e.id)
     }
 
     private func expanded(_ id: AccountID) -> Binding<Bool> {
@@ -146,5 +193,18 @@ struct HomeContent: View {
             get: { !collapsed.contains(id) },
             set: { if $0 { collapsed.remove(id) } else { collapsed.insert(id) } }
         )
+    }
+}
+
+/// Caps content at `maxWidth` and centers it; `nil` leaves the layout untouched.
+struct ReadableWidth: ViewModifier {
+    var maxWidth: CGFloat?
+
+    func body(content: Content) -> some View {
+        if let maxWidth {
+            content.frame(maxWidth: maxWidth).frame(maxWidth: .infinity)
+        } else {
+            content
+        }
     }
 }

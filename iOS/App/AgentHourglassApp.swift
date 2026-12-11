@@ -36,7 +36,9 @@ struct AgentHourglassApp: App {
                     }
                 }
                 .sheet(isPresented: $showSettings) {
-                    SettingsView(model: model, display: model.displayStore, themes: themeStore, radar: radar)
+                    NavigationStack {
+                        SettingsView(model: model, display: model.displayStore, themes: themeStore, radar: radar)
+                    }
                 }
                 .appTheme(themeStore.theme)
                 .environment(\.displaySettings, model.displayStore.settings)
@@ -60,6 +62,19 @@ struct AgentHourglassApp: App {
         #endif
     }
 
+    #if DEBUG
+    /// `--open settings|claude|elevenlabs` (with `--fixtures`) presents that sheet, for headless layout checks.
+    @MainActor private func openRequestedSheet(_ args: [String]) {
+        guard let i = args.firstIndex(of: "--open"), i + 1 < args.count else { return }
+        switch args[i + 1] {
+        case "settings": showSettings = true
+        case "claude": addFlow = .claude(loginHint: nil)
+        case "elevenlabs": addFlow = .elevenlabs
+        default: break
+        }
+    }
+    #endif
+
     @MainActor private func start() async {
         #if DEBUG
         if await RenderHook.runIfRequested() { return }
@@ -68,6 +83,7 @@ struct AgentHourglassApp: App {
         if args.contains("--clear-demo") { try? await DemoSeed.clear(UsageEnvironment.live()) }
         if fixturesMode {
             model.loadFixtures()
+            openRequestedSheet(args)
             return
         }
         #endif

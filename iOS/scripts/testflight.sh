@@ -17,7 +17,8 @@
 # Key ID, issuer ID, the key and its path are never echoed. Preflight test output goes to <out>/preflight.log,
 # xcodebuild and altool output to <out>/xcodebuild.log (both 600); failures show a redacted tail. The
 # *.xcdistributionlogs bundles and the altool log the run writes (both hold the key id and issuer id) are
-# removed on every exit. Verify requires iPhone only (UIDeviceFamily [1]) and portrait only.
+# removed on every exit. Verify requires iPhone + iPad (UIDeviceFamily [1,2]),
+# iPhone portrait only and every orientation on iPad.
 # After the upload the built commit gets an annotated tag ios-v<version>-<build>, pushed to origin.
 set -euo pipefail
 # --verify-* paths are relative to the caller's cwd, not iOS/.
@@ -73,12 +74,13 @@ verify_bundles() { # <app> <build> <commit> <dist> <label>
     [ -z "$(plist AHGoogleClientSecret "$b/Info.plist")" ] \
       || die "verify: $(basename "$b") Info.plist carries a Google client secret (AHGoogleClientSecret)"
   done
-  # iPhone only and portrait only. A build that also targets iPad must support every orientation, or App
-  # Store Connect rejects it (ITMS-90474); XcodeGen's per-target preset once overrode the project's "1".
-  plist_is "$app/Info.plist" UIDeviceFamily '[1]' app
-  plist_is "$appex/Info.plist" UIDeviceFamily '[1]' widget
+  # iPhone + iPad. iPhone stays portrait only; iPad must list every orientation, or App Store Connect
+  # rejects a multitasking-capable build (ITMS-90474).
+  plist_is "$app/Info.plist" UIDeviceFamily '[1,2]' app
+  plist_is "$appex/Info.plist" UIDeviceFamily '[1,2]' widget
   plist_is "$app/Info.plist" UISupportedInterfaceOrientations '["UIInterfaceOrientationPortrait"]' app
-  plist_is "$app/Info.plist" 'UISupportedInterfaceOrientations~ipad' missing app
+  plist_is "$app/Info.plist" 'UISupportedInterfaceOrientations~ipad' \
+    '["UIInterfaceOrientationPortrait","UIInterfaceOrientationPortraitUpsideDown","UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"]' app
   # The internal-only export stamps the app Info.plist (seen in the 261023.201712 ipa); the archive has none.
   if [ "$dist" = 1 ] && [ "$(plist TFInternalTestingOnly "$app/Info.plist")" != true ]; then
     die "verify: app TFInternalTestingOnly is not true"
