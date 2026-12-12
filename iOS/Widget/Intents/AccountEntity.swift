@@ -38,8 +38,9 @@ enum AccountCatalog {
         }
     }
 
-    /// Registry on disk only: no network, no Keychain.
+    /// Registry on disk only: no network, no Keychain. Demo mode lists the sample accounts instead.
     static func loadEntries() async -> [AccountEntry] {
+        if DemoMode.isOn(AppGroup.defaults) { return SampleData.demo(now: Date()).entries }
         do {
             return try await UsageEnvironment.live().registry.load()
         } catch {

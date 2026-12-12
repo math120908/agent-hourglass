@@ -1,0 +1,154 @@
+import Foundation
+import Testing
+import UsageCore
+@testable import AgentHourglass
+
+/// Counts requests that reach the network layer; answers 500 so nothing succeeds.
+private final class CountingTransport: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    var count: Int { lock.lock(); defer { lock.unlock() }; return n }
+
+    func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        lock.withLock { n += 1 }
+        return (Data(), HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: nil)!)
+    }
+}
+
+@MainActor
+struct DemoModeTests {
+    private let now = Date()
+
+    private func make(defaults: UserDefaults = UserDefaults(suiteName: UUID().uuidString)!) throws -> (AppModel, UsageEnvironment, CountingTransport, UserDefaults) {
+        let tmp = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let base = try UsageEnvironment.make(base: tmp, service: "cc.kuoc.agent-hourglass.ios-tests", accessGroup: AppGroup.keychainAccessGroup)
+        let transport = CountingTransport()
+        let env = UsageEnvironment(directory: base.directory, registry: base.registry, store: base.store, shared: base.shared, http: HTTPClient(transport: transport))
+        let model = AppModel(env: env, displayStore: DisplaySettingsStore(defaults: defaults), now: { [now] in now })
+        return (model, env, transport, defaults)
+    }
+
+    private func realEntry(_ id: AccountID) -> AccountEntry {
+        AccountEntry(id: id, kind: .claude, displayName: "Real", remoteLogin: nil, order: 0, addedAt: now, status: "ok")
+    }
+
+    @Test func flagOnShowsSampleWithNoProviderCalls() async throws {
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        DemoMode.set(true, in: defaults)
+        let (model, env, transport, _) = try make(defaults: defaults)
+        await model.load()
+        await model.refresh()
+        #expect(model.isDemo)
+        #expect(model.entries.map(\.id) == SampleData.ids)
+        #expect(model.entries.map(\.displayName) == ["Claude Max", "Claude Pro", "Codex"])
+        for id in SampleData.ids {
+            #expect(model.appState.snapshots[id] == SampleData.demo(now: now).snapshots[id])
+            // A poll would have turned these into needsLogin (no credential) or an HTTP error.
+            #expect(model.appState.statuses[id] == .fresh)
+            #expect(env.shared.cache.read(id) == nil)
+        }
+        #expect(transport.count == 0)
+        #expect(model.pendingStatusWrite == nil)
+        #expect(try await env.registry.load().isEmpty)
+    }
+
+    /// Control for the test above: with the flag off a stored credential does reach the network.
+    @Test func flagOffPollsTheRealAccount() async throws {
+        let (model, env, transport, _) = try make()
+        let id = AccountID(kind: .claude, remoteID: "demo-control-\(UUID().uuidString)")
+        _ = try await env.registry.load()
+        try await env.registry.upsert(realEntry(id))
+        let cred = Credential(kind: .claude, access: Secret("not-a-token"), refresh: nil, expiresAt: .distantFuture, refreshExpiresAt: nil, scopes: [])
+        try env.store.write(cred, for: id, label: "Agent Hourglass test")
+        defer { try? env.store.delete(id) }
+        await model.load()
+        await model.refresh()
+        #expect(!model.isDemo)
+        #expect(transport.count > 0)
+    }
+
+    @Test func enterThenExitReturnsToEmpty() async throws {
+        let (model, _, transport, defaults) = try make()
+        await model.load()
+        model.enterDemo()
+        #expect(model.isDemo)
+        #expect(DemoMode.isOn(defaults))
+        #expect(model.entries.count == SampleData.ids.count)
+
+        await model.exitDemo()
+        #expect(!model.isDemo)
+        #expect(!DemoMode.isOn(defaults))
+        #expect(model.entries.isEmpty)
+        #expect(model.appState.accounts.isEmpty)
+        #expect(model.appState.snapshots.isEmpty)
+        #expect(transport.count == 0)
+    }
+
+    @Test func flagPersistsAcrossLaunches() async throws {
+        let (model, _, _, defaults) = try make()
+        await model.load()
+        model.enterDemo()
+        let (relaunched, _, _, _) = try make(defaults: defaults)
+        #expect(relaunched.isDemo)
+        await relaunched.load()
+        #expect(relaunched.entries.map(\.id) == SampleData.ids)
+    }
+
+    @Test func addingAnAccountTurnsDemoOff() async throws {
+        let (model, env, _, defaults) = try make()
+        await model.load()
+        model.enterDemo()
+        let id = AccountID(kind: .claude, remoteID: "real-\(UUID().uuidString)")
+        let added = try await model.add {
+            _ = try await env.registry.load()
+            try await env.registry.upsert(realEntry(id))
+            return id
+        }
+        #expect(added == id)
+        #expect(!model.isDemo)
+        #expect(!DemoMode.isOn(defaults))
+        #expect(model.entries.map(\.id) == [id])
+        #expect(model.appState.accounts == [id])
+        for sample in SampleData.ids { #expect(model.appState.snapshots[sample] == nil) }
+    }
+
+    @Test func failedAddKeepsDemo() async throws {
+        struct Boom: Error {}
+        let (model, _, _, defaults) = try make()
+        await model.load()
+        model.enterDemo()
+        await #expect(throws: Boom.self) { _ = try await model.add { throw Boom() } }
+        #expect(model.isDemo)
+        #expect(DemoMode.isOn(defaults))
+        #expect(model.entries.map(\.id) == SampleData.ids)
+    }
+
+    /// A flag left on next to a real account (e.g. an add interrupted before the flag write) yields.
+    @Test func realAccountOnDiskTurnsDemoOffAtLoad() async throws {
+        let (_, env, _, defaults) = try make()
+        DemoMode.set(true, in: defaults)
+        let id = AccountID(kind: .claude, remoteID: "real-\(UUID().uuidString)")
+        _ = try await env.registry.load()
+        try await env.registry.upsert(realEntry(id))
+        let model = AppModel(env: env, displayStore: DisplaySettingsStore(defaults: defaults), now: { [now] in now })
+        await model.load()
+        #expect(!model.isDemo)
+        #expect(!DemoMode.isOn(defaults))
+        #expect(model.entries.map(\.id) == [id])
+    }
+
+    /// Settings edits in demo mode stay in memory: no registry, no Keychain.
+    @Test func demoEditsStayInMemory() async throws {
+        let (model, env, _, _) = try make()
+        await model.load()
+        model.enterDemo()
+        try await model.rename(SampleData.codex, to: "Renamed")
+        #expect(model.appState.names[SampleData.codex] == "Renamed")
+        try await model.reorder(SampleData.ids.reversed())
+        #expect(model.entries.map(\.id) == SampleData.ids.reversed())
+        for id in SampleData.ids { try await model.remove(id) }
+        #expect(!model.isDemo)
+        #expect(model.entries.isEmpty)
+        #expect(try await env.registry.load().isEmpty)
+    }
+}

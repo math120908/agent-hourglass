@@ -17,6 +17,8 @@ final class ResetRadarController: NSObject, UNUserNotificationCenterDelegate {
     nonisolated private static let log = Logger(subsystem: "cc.kuoc.agent-hourglass", category: "ResetRadar")
 
     private(set) var events: [ResetEvent]
+    /// Demo mode's timeline: while set it replaces the feed, and nothing is fetched or notified.
+    @ObservationIgnored private var sampleEvents: [ResetEvent]?
     @ObservationIgnored private let feed: ResetRadarFeed?
     @ObservationIgnored private let defaults: UserDefaults
     /// Submitting an unregistered id throws an ObjC exception, so scheduling waits for registration.
@@ -125,7 +127,17 @@ final class ResetRadarController: NSObject, UNUserNotificationCenterDelegate {
         scheduleBackgroundRefresh()
     }
 
+    /// Demo mode on (`events`) or off (nil: back to the feed's stored timeline, then a live check).
+    func showSample(_ events: [ResetEvent]?) async {
+        if events == nil, sampleEvents == nil { return }
+        sampleEvents = events
+        if let events { self.events = events; return }
+        self.events = await feed?.events ?? []
+        await refreshNow()
+    }
+
     func refreshNow() async {
+        if let sampleEvents { events = sampleEvents; return }
         guard let feed else { return }
         let settings = settings
         let toNotify = await feed.check(settings: settings)

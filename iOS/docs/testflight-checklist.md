@@ -32,3 +32,4 @@ TestFlight build `1.0.0 (261024.2558)`, commit `99040fb`, tested 2026-10-24 on i
 | A10 | Tap a widget | App opens scrolled to that account | PASS (2026-10-24) |
 | A11 | `iOS/scripts/mac-logins-check.sh` | Claude Code, Codex CLI, Agent Hourglass running, no `needsLogin` / `invalid_grant` in 2h | PASS 4/4 (2026-10-24) |
 | A12 | Remove account: confirmation dialog, tap Cancel | Account is kept | PASS (2026-10-24) |
+| A13 | Fresh install, no accounts: tap **Try with sample data**, add a small widget, then **Exit** | Three sample cards under a "Sample data" banner, reset radar rows, widget shows sample usage; Exit returns to "No accounts" and the widget empties. App Review notes point to this button | |

@@ -28,6 +28,11 @@ struct AgentHourglassApp: App {
                 addMenu: AnyView(AddAccountMenu(app: model, present: $addFlow)),
                 onSignIn: { addFlow = AddFlow.signIn(for: $0) },
                 openSettings: { showSettings = true },
+                sample: SampleControls(
+                    isOn: model.isDemo,
+                    enter: { model.enterDemo() },
+                    exit: { Task { await model.exitDemo() } }
+                )
             )
                 .sheet(item: $addFlow) { flow in
                     AddFlowSheet(flow: flow, app: model) { id in
@@ -46,6 +51,8 @@ struct AgentHourglassApp: App {
                 .environment(\.cardAccessory, .resetRadar)
                 .task { await start() }
                 .onOpenURL { model.handle(url: $0) }
+                // Covers enter, Exit, and an add that ends demo mode.
+                .onChange(of: model.isDemo) { Task { await syncRadarSample() } }
                 .onChange(of: scenePhase) { _, phase in
                     guard !fixturesMode else { return }
                     Task { await model.scenePhaseChanged(phase) }
@@ -75,6 +82,11 @@ struct AgentHourglassApp: App {
     }
     #endif
 
+    /// Demo mode swaps the reset radar to `SampleData` events too, so the radar row has content offline.
+    @MainActor private func syncRadarSample() async {
+        await radar.showSample(model.isDemo ? SampleData.resetEvents(now: Date()) : nil)
+    }
+
     @MainActor private func start() async {
         #if DEBUG
         if await RenderHook.runIfRequested() { return }
@@ -88,6 +100,7 @@ struct AgentHourglassApp: App {
         }
         #endif
         await model.load()
+        await syncRadarSample()
         if scenePhase == .active {
             await model.scenePhaseChanged(.active)
             await radar.sceneBecameActive()

@@ -1,7 +1,7 @@
 import Foundation
 import UsageCore
 
-/// Deterministic accounts for previews, snapshot renders, and tests. iOS v1: Claude and Codex only.
+/// `SampleData` at a fixed date, for previews, snapshot renders, and tests. iOS v1: Claude and Codex only.
 @MainActor
 enum Fixtures {
     static var calendar: Calendar {
@@ -18,9 +18,9 @@ enum Fixtures {
     /// The 7-day weekly window is 52% elapsed.
     static var now: Date { weeklyReset.addingTimeInterval(-0.48 * 7 * 86_400) }
 
-    static let snorlax = AccountID(kind: .claude, remoteID: "happy-hippo")
-    static let eevee = AccountID(kind: .claude, remoteID: "eevee")
-    static let mewtwo = AccountID(kind: .codex, remoteID: "acct-synthetic")
+    static let snorlax = SampleData.claudeMax
+    static let eevee = SampleData.claudePro
+    static let mewtwo = SampleData.codex
 
     /// Snapshot-only extras shared by both card catalogs.
     static let jigglypuff = AccountID(kind: .claude, remoteID: "jigglypuff")
@@ -38,54 +38,12 @@ enum Fixtures {
     }
 
     static var entries: [AccountEntry] {
-        [
-            AccountEntry(id: snorlax, kind: .claude, displayName: "Snorlax", remoteLogin: nil, order: 0, addedAt: now, status: "active"),
-            AccountEntry(id: eevee, kind: .claude, displayName: "Eevee", remoteLogin: nil, order: 1, addedAt: now, status: "active"),
-            AccountEntry(id: mewtwo, kind: .codex, displayName: "Mewtwo", remoteLogin: nil, order: 2, addedAt: now, status: "active"),
-        ]
+        SampleData.entries(names: [snorlax: "Snorlax", eevee: "Eevee", mewtwo: "Mewtwo"], addedAt: now)
     }
 
     /// Keyed by `AccountID` (AccountEntry is not Hashable in UsageCore).
     static func snapshots() -> [AccountID: UsageSnapshot] {
-        let fetched = now.addingTimeInterval(-40)
-        let week = Duration.seconds(7 * 86_400)
-        let session = Duration.seconds(5 * 3600)
-        let sessionReset = now.addingTimeInterval(2 * 3600)
-        return [
-            snorlax: UsageSnapshot(
-                accountID: snorlax,
-                fetchedAt: fetched,
-                plan: "max_20x",
-                meters: [
-                    Meter(kind: .session5h, label: "Session", percentUsed: 1, windowLength: session),
-                    Meter(kind: .weeklyAll, label: "All models", percentUsed: 39, resetsAt: weeklyReset, windowLength: week),
-                    Meter(kind: .weeklyModel, label: "Fable", percentUsed: 21, resetsAt: weeklyReset, windowLength: week),
-                ]
-            ),
-            eevee: UsageSnapshot(
-                accountID: eevee,
-                fetchedAt: fetched,
-                plan: "pro",
-                meters: [
-                    Meter(kind: .session5h, label: "Session", percentUsed: 82, resetsAt: sessionReset, windowLength: session, severity: .warning),
-                    Meter(kind: .weeklyAll, label: "All models", percentUsed: 91, resetsAt: weeklyReset, windowLength: week, severity: .critical),
-                ]
-            ),
-            mewtwo: UsageSnapshot(
-                accountID: mewtwo,
-                fetchedAt: fetched,
-                plan: "go",
-                meters: [
-                    Meter(
-                        kind: .window,
-                        label: Meter.windowLabel(seconds: 2_592_000),
-                        percentUsed: 12,
-                        resetsAt: now.addingTimeInterval(1_296_000),
-                        windowLength: .seconds(2_592_000)
-                    ),
-                ]
-            ),
-        ]
+        SampleData.snapshots(now: now, weeklyReset: weeklyReset)
     }
 
     /// App state with every fixture account loaded; `statuses` overrides the default `.fresh`.
@@ -103,24 +61,5 @@ enum Fixtures {
     }
 
     /// Reset radar timeline (merged, newest first), shaped like codex-reset.com events.
-    static var resetEvents: [ResetEvent] {
-        func ev(_ id: String, _ day: String, _ kind: ResetEvent.Kind, _ summary: String, hoursAgo: Double?, confirmed: Bool = true) -> ResetEvent {
-            ResetEvent(
-                id: id,
-                day: day,
-                kind: kind,
-                summary: summary,
-                url: URL(string: "https://x.com/thsottiaux/status/\(id)"),
-                at: hoursAgo.map { now.addingTimeInterval(-$0 * 3600) },
-                confirmed: confirmed
-            )
-        }
-        return [
-            ev("5", "2026-10-19", .reset, "Lands by midnight PST.", hoursAgo: 31),
-            ev("4", "2026-10-17", .reset, "Day 21/ Much requested iCloud Mail & Calendar plugins. Just kidding, today is a reset.", hoursAgo: 75),
-            ev("3", "2026-10-16", .reset, "By midnight PST", hoursAgo: 100),
-            ev("2", "2026-10-15", .credits, "Credits top-up for Plus and Pro plans.", hoursAgo: 125),
-            ev("1", "2026-10-13", .reset, "Rolling out over the next few hours.", hoursAgo: 170, confirmed: false),
-        ]
-    }
+    static var resetEvents: [ResetEvent] { SampleData.resetEvents(now: now) }
 }

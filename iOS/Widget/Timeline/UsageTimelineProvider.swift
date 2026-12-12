@@ -14,6 +14,8 @@ struct UsageTimelineProvider: AppIntentTimelineProvider {
     }
     var now: @Sendable () -> Date = { Date() }
     var timeout: TimeInterval = 20
+    /// Demo mode (the app's flag): accounts and usage come from `SampleData`; nothing is fetched.
+    var isDemo: @Sendable () -> Bool = { DemoMode.isOn(AppGroup.defaults) }
 
     static let log = Logger(subsystem: "cc.kuoc.agent-hourglass", category: "Widget")
 
@@ -38,9 +40,10 @@ struct UsageTimelineProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> UsageEntry { Self.placeholderEntry(now: now()) }
 
     func snapshot(for configuration: SelectAccountMetersIntent, in context: Context) async -> UsageEntry {
-        let entries = await loadEntries()
+        let sample = isDemo() ? SampleData.demo(now: now()) : nil
+        let entries = if let sample { sample.entries } else { await loadEntries() }
         guard let account = AccountCatalog.resolve(configuration.account?.id, in: entries),
-              let cached = cacheRead(account.id) else { return placeholder(in: context) }
+              let cached = sample?.snapshots[account.id] ?? cacheRead(account.id) else { return placeholder(in: context) }
         let input = makeInput(account: account, snapshot: cached, status: nil, intent: configuration, family: Self.kind(context.family))
         return TimelineBuilder.entry(input, at: now())
     }
@@ -52,13 +55,15 @@ struct UsageTimelineProvider: AppIntentTimelineProvider {
 
     /// Testable core of `timeline(for:in:)`.
     func makeTimeline(intent: SelectAccountMetersIntent, family: WidgetFamilyKind) async -> (entries: [UsageEntry], reload: Date) {
-        let entries = await loadEntries()
+        let sample = isDemo() ? SampleData.demo(now: now()) : nil
+        let entries = if let sample { sample.entries } else { await loadEntries() }
         guard let account = AccountCatalog.resolve(intent.account?.id, in: entries) else {
             let t = now()
             let input = makeInput(account: nil, snapshot: nil, status: nil, intent: intent, family: family)
             return ([TimelineBuilder.entry(input, at: t)], TimelinePlan.reloadDate(now: t))
         }
-        let (snapshot, live) = await fetchWithTimeout(account.id)
+        let fetched: (UsageSnapshot?, AccountStatus?) = if let sample { (sample.snapshots[account.id], .fresh) } else { await fetchWithTimeout(account.id) }
+        let (snapshot, live) = fetched
         // No live status (signed out, unsupported, timeout): trust the persisted registry status.
         let status = live ?? Self.persistedStatus(account.status)
         let t = now()
