@@ -77,9 +77,10 @@ final class AppModel {
             entries = []
         }
         entries = supported(entries)
-        // A real account always wins over a flag left on; the widget still shows the sample until told.
+        // A real account always wins over a flag left on. A foreground during the registry read may
+        // already have shown the sample, so its cards go too; the widget still shows it until told.
         if isDemo, !entries.isEmpty {
-            setDemoFlag(false)
+            clearSample()
             reloadWidgets()
         }
         if isDemo { return showSample() }
@@ -93,8 +94,9 @@ final class AppModel {
     }
 
     func scenePhaseChanged(_ phase: ScenePhase) async {
-        // Demo mode polls nothing; re-stamping keeps the sample's ages and resets current.
-        if isDemo, phase == .active { return showSample() }
+        // Re-stamping keeps the sample's ages and resets current. The Poller still starts (it has no
+        // clients in demo mode), so an account added after Exit or straight from the sample is polled.
+        if isDemo, phase == .active { showSample() }
         switch phase {
         case .active:
             await withBackgroundTask("foreground-poll") { [self] in
@@ -294,6 +296,9 @@ final class AppModel {
         isDemo = on
         DemoMode.set(on, in: displayStore.defaults)
     }
+
+    /// Tests: whether the foreground Poller loop is running.
+    func pollerIsRunning() async -> Bool { await poller.isRunning }
 
     /// Replaces all account state with `SampleData` at `now()`; fresh, fetched 40 s ago.
     private func showSample() {

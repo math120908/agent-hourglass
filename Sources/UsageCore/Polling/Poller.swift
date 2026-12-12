@@ -146,6 +146,9 @@ public actor Poller {
         loop = nil
     }
 
+    /// Whether `start()`'s loop is running.
+    public var isRunning: Bool { loop != nil }
+
     // MARK: - private
 
     private var canPoll: Bool { !asleep && !offline }

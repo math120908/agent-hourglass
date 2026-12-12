@@ -63,16 +63,15 @@ struct DemoModeTests {
         AccountEntry(id: id, kind: .claude, displayName: "Real", remoteLogin: nil, order: 0, addedAt: now, status: "ok")
     }
 
-    /// The refresh guard re-stamps the sample at the new time and polls nothing, even with a real
-    /// account (registry + Keychain) appearing on disk after load.
-    @Test func flagOnShowsSampleWithNoProviderCalls() async throws {
+    /// Refresh in demo mode re-stamps the sample at the new time. (No provider call either, but that
+    /// is the empty Poller's doing: in demo mode it holds no clients, so this guard is not what keeps
+    /// `transport` at zero.)
+    @Test func refreshInDemoRestampsTheSample() async throws {
         let defaults = UserDefaults(suiteName: UUID().uuidString)!
         DemoMode.set(true, in: defaults)
         let clock = Box(now)
         let (model, env, transport, _) = try make(defaults: defaults, clock: clock)
         await model.load()
-        let real = try await storeRealAccount(env)
-        defer { try? env.store.delete(real) }
         let later = now.addingTimeInterval(600)
         clock.value = later
         await model.refresh()
@@ -87,7 +86,64 @@ struct DemoModeTests {
         }
         #expect(transport.count == 0)
         #expect(model.pendingStatusWrite == nil)
-        #expect(try await env.registry.load().map(\.id) == [real])
+        #expect(try await env.registry.load().isEmpty)
+    }
+
+    /// App Review path: relaunch with the flag on, foreground, then add an account: it is polled.
+    @Test func coldLaunchInDemoThenAddRunsThePoller() async throws {
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        DemoMode.set(true, in: defaults)
+        let (model, env, _, _) = try make(defaults: defaults)
+        await model.load()
+        await model.scenePhaseChanged(.active)
+        let id = AccountID(kind: .claude, remoteID: "real-\(UUID().uuidString)")
+        _ = try await model.add {
+            _ = try await env.registry.load()
+            try await env.registry.upsert(realEntry(id))
+            return id
+        }
+        #expect(!model.isDemo)
+        #expect(await model.pollerIsRunning())
+        await model.scenePhaseChanged(.background)
+    }
+
+    /// Same launch, Exit first, then add.
+    @Test func exitThenAddRunsThePoller() async throws {
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        DemoMode.set(true, in: defaults)
+        let (model, env, _, _) = try make(defaults: defaults)
+        await model.load()
+        await model.scenePhaseChanged(.active)
+        await model.exitDemo()
+        let id = AccountID(kind: .claude, remoteID: "real-\(UUID().uuidString)")
+        _ = try await model.add {
+            _ = try await env.registry.load()
+            try await env.registry.upsert(realEntry(id))
+            return id
+        }
+        #expect(await model.pollerIsRunning())
+        await model.scenePhaseChanged(.background)
+    }
+
+    /// Foreground ran before load() finished (sample shown), then load() finds a real account: only
+    /// the real account is left.
+    @Test func autoOffDropsASampleShownDuringLoad() async throws {
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        DemoMode.set(true, in: defaults)
+        let (model, env, _, _) = try make(defaults: defaults)
+        let real = try await storeRealAccount(env)
+        defer { try? env.store.delete(real) }
+        await model.scenePhaseChanged(.active)
+        #expect(model.appState.accounts == SampleData.ids)
+        await model.load()
+        #expect(!model.isDemo)
+        #expect(model.entries.map(\.id) == [real])
+        #expect(model.appState.accounts == [real])
+        for id in SampleData.ids {
+            #expect(model.appState.snapshots[id] == nil)
+            #expect(model.appState.names[id] == nil)
+        }
+        await model.scenePhaseChanged(.background)
     }
 
     /// Foregrounding in demo mode re-stamps the sample (ages and resets stay current) and polls nothing.
