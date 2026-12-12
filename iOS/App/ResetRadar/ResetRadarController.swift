@@ -88,7 +88,7 @@ final class ResetRadarController: NSObject, UNUserNotificationCenterDelegate {
             defaults.set(settings.notify, forKey: Self.notifyKey)
             defaults.set(settings.notifyCredits, forKey: Self.notifyCreditsKey)
             if settings.notify, !oldValue.notify {
-                Task { [auth] in await auth.request() }
+                Task { await requestPermission() }
             }
         }
     }
@@ -127,11 +127,18 @@ final class ResetRadarController: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// Foreground check (throttled to 60 s inside the feed), then re-arm the background task.
-    /// `notify` defaults on, so the first prompt is asked here; a background task cannot show it.
+    /// Does not prompt by itself: the prompt waits for the first notification to post.
     func sceneBecameActive() async {
-        if settings.notify, await auth.status() == .notDetermined { await auth.request() }
-        await refreshNow()
+        await refreshNow(mayPrompt: true)
         scheduleBackgroundRefresh()
+    }
+
+    /// Asks for notification permission; the system shows the prompt only while undetermined.
+    /// Never in demo mode. A denial turns `notify` off so the toggle matches what iOS allows.
+    private func requestPermission() async {
+        guard !isDemo() else { return }
+        await auth.request()
+        if await auth.status() == .denied { settings.notify = false }
     }
 
     /// Re-reads the demo flag. On: sample events. Off after being on: a live check (or the feed's
@@ -151,7 +158,8 @@ final class ResetRadarController: NSObject, UNUserNotificationCenterDelegate {
         return true
     }
 
-    func refreshNow() async {
+    /// `mayPrompt` only from the foreground: a background task cannot show the permission prompt.
+    func refreshNow(mayPrompt: Bool = false) async {
         if showSampleIfDemo() { return }
         if isSample { isSample = false; events = [] }
         guard let feed else { return }
@@ -159,14 +167,15 @@ final class ResetRadarController: NSObject, UNUserNotificationCenterDelegate {
         let toNotify = await feed.check(settings: settings)
         events = await feed.events
         guard settings.notify, !toNotify.isEmpty else { return }
-        let posted = await post(toNotify)
+        let posted = await post(toNotify, mayPrompt: mayPrompt)
         await feed.markNotified(posted)
     }
 
-    /// Posts `events` and returns those whose request was accepted; [] when not authorized.
-    /// Never prompts: this may run inside the BGAppRefreshTask.
-    private func post(_ events: [ResetEvent]) async -> [ResetEvent] {
+    /// Posts `events` and returns those whose request was accepted; [] when not authorized, which
+    /// leaves them unseen so the next check retries. Prompts first only when `mayPrompt`.
+    private func post(_ events: [ResetEvent], mayPrompt: Bool) async -> [ResetEvent] {
         let center = UNUserNotificationCenter.current()
+        if mayPrompt, await auth.status() == .notDetermined { await requestPermission() }
         guard [.authorized, .provisional].contains(await auth.status()) else {
             Self.log.info("notification authorization not granted")
             return []

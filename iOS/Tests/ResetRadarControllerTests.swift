@@ -48,24 +48,97 @@ import UsageCore
     #expect(e[1].isCredits)
 }
 
-@MainActor @Test(arguments: [
-    (true, UNAuthorizationStatus.notDetermined, 1),
-    (true, UNAuthorizationStatus.denied, 0),
-    (true, UNAuthorizationStatus.authorized, 0),
-    (false, UNAuthorizationStatus.notDetermined, 0),
-])
-func resetRadarForegroundAsksPermissionOnlyWhenUndetermined(notify: Bool, status: UNAuthorizationStatus, asks: Int) async {
-    let requests = Counter()
-    let auth = ResetRadarController.NotificationAuth(status: { status }, request: { await requests.bump() })
-    let c = ResetRadarController(defaults: UserDefaults(suiteName: "test.\(UUID().uuidString)")!, auth: auth)
-    if !notify { c.settings.notify = false }
-    await requests.reset()
-    await c.sceneBecameActive()
-    #expect(await requests.value == asks)
+/// Permission is asked lazily: never at launch or in demo mode; on the first notification that
+/// would post (foreground only) or when notify is turned on in Settings.
+@MainActor
+struct ResetRadarPermissionTests {
+    /// One confirmed reset that the seeded (empty, non-nil) seen set has not recorded.
+    private static let timeline = #"{"events":[{"id":"r1","date":"2026-12-12","type":"reset","summary":"s","confirmed":true}]}"#
+
+    private func make(
+        status: UNAuthorizationStatus,
+        afterRequest: UNAuthorizationStatus = .denied,
+        newEvent: Bool = false,
+        demo: Bool = false
+    ) -> (ResetRadarController, AuthLog) {
+        let log = AuthLog(status)
+        let auth = ResetRadarController.NotificationAuth(
+            status: { await log.status },
+            request: { await log.request(then: afterRequest) }
+        )
+        let defaults = UserDefaults(suiteName: "test.\(UUID().uuidString)")!
+        let storage = UserDefaultsResetRadarStorage(defaults: defaults)
+        storage.setSeenKeys([])
+        let body = newEvent ? Self.timeline : #"{"events":[]}"#
+        let feed = ResetRadarFeed(http: HTTPClient(transport: StaticTransport(body)), storage: storage, userAgent: "test")
+        let c = ResetRadarController(feed: feed, defaults: defaults, auth: auth, isDemo: { demo })
+        return (c, log)
+    }
+
+    @Test func launchDoesNotPrompt() async {
+        let (c, log) = make(status: .notDetermined)
+        #expect(c.settings.notify)
+        await c.sceneBecameActive()
+        #expect(await log.requests == 0)
+    }
+
+    @Test func demoNeverPrompts() async {
+        let (c, log) = make(status: .notDetermined, newEvent: true, demo: true)
+        await c.sceneBecameActive()
+        c.settings.notify = false
+        c.settings.notify = true
+        await settle()
+        #expect(await log.requests == 0)
+    }
+
+    /// The first notification that would post asks; denied turns notify off and posts nothing.
+    @Test func firstPostPromptsAndDenialTurnsNotifyOff() async {
+        let (c, log) = make(status: .notDetermined, newEvent: true)
+        await c.sceneBecameActive()
+        #expect(await log.requests == 1)
+        #expect(!c.settings.notify)
+    }
+
+    /// Control: a background refresh cannot show the prompt, so it never asks.
+    @Test func backgroundPostDoesNotPrompt() async {
+        let (c, log) = make(status: .notDetermined, newEvent: true)
+        await c.refreshNow()
+        #expect(await log.requests == 0)
+        #expect(c.settings.notify)
+    }
+
+    @Test func turningNotifyOnPrompts() async {
+        let (c, log) = make(status: .notDetermined, afterRequest: .authorized)
+        c.settings.notify = false
+        c.settings.notify = true
+        await settle { await log.requests > 0 }
+        #expect(await log.requests == 1)
+        #expect(c.settings.notify)
+    }
+
+    /// Lets the settings `didSet` task run: until `done`, or a bounded number of yields.
+    private func settle(until done: () async -> Bool = { false }) async {
+        for _ in 0..<200 {
+            if await done() { return }
+            await Task.yield()
+        }
+    }
 }
 
-private actor Counter {
-    var value = 0
-    func bump() { value += 1 }
-    func reset() { value = 0 }
+private actor AuthLog {
+    private(set) var status: UNAuthorizationStatus
+    private(set) var requests = 0
+    init(_ status: UNAuthorizationStatus) { self.status = status }
+    func request(then next: UNAuthorizationStatus) {
+        requests += 1
+        if status == .notDetermined { status = next }
+    }
+}
+
+private struct StaticTransport: HTTPTransport {
+    let body: String
+    init(_ body: String) { self.body = body }
+    func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    }
 }
