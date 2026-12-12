@@ -52,15 +52,34 @@ import UsageCore
 /// would post (foreground only) or when notify is turned on in Settings.
 @MainActor
 struct ResetRadarPermissionTests {
-    /// One confirmed reset that the seeded (empty, non-nil) seen set has not recorded.
-    private static let timeline = #"{"events":[{"id":"r1","date":"2026-12-12","type":"reset","summary":"s","confirmed":true}]}"#
+    private static let start = Date(timeIntervalSince1970: 1_800_000_000)
 
+    /// A confirmed reset announced `hoursAgo` before `start`.
+    private static func reset(_ id: String, day: String, hoursAgo: Double) -> String {
+        let at = ISO8601DateFormatter().string(from: start.addingTimeInterval(-hoursAgo * 3600))
+        return #"{"id":"\#(id)","date":"\#(day)","type":"reset","summary":"s","confirmed":true,"announced_at":"\#(at)"}"#
+    }
+
+    private static let fresh = reset("r1", day: "2027-01-15", hoursAgo: 1)
+    private static let freshKey = "reset|2027-01-15"
+    private static let stale = reset("r0", day: "2027-01-13", hoursAgo: 50)
+    private static let staleKey = "reset|2027-01-13"
+
+    private struct Harness {
+        let c: ResetRadarController
+        let log: AuthLog
+        let storage: UserDefaultsResetRadarStorage
+        let clock: TestClock
+    }
+
+    /// `seen: nil` is a first run; otherwise the given keys are already seen.
     private func make(
         status: UNAuthorizationStatus,
         afterRequest: UNAuthorizationStatus = .denied,
-        newEvent: Bool = false,
+        events: [String] = [],
+        seen: Set<String>? = [],
         demo: Bool = false
-    ) -> (ResetRadarController, AuthLog) {
+    ) -> Harness {
         let log = AuthLog(status)
         let auth = ResetRadarController.NotificationAuth(
             status: { await log.status },
@@ -68,61 +87,112 @@ struct ResetRadarPermissionTests {
         )
         let defaults = UserDefaults(suiteName: "test.\(UUID().uuidString)")!
         let storage = UserDefaultsResetRadarStorage(defaults: defaults)
-        storage.setSeenKeys([])
-        let body = newEvent ? Self.timeline : #"{"events":[]}"#
-        let feed = ResetRadarFeed(http: HTTPClient(transport: StaticTransport(body)), storage: storage, userAgent: "test")
-        let c = ResetRadarController(feed: feed, defaults: defaults, auth: auth, isDemo: { demo })
-        return (c, log)
+        if let seen { storage.setSeenKeys(seen) }
+        let clock = TestClock(Self.start)
+        let body = #"{"events":["# + events.joined(separator: ",") + "]}"
+        let feed = ResetRadarFeed(
+            http: HTTPClient(transport: StaticTransport(body)),
+            storage: storage,
+            userAgent: "test",
+            now: { clock.now }
+        )
+        let c = ResetRadarController(feed: feed, defaults: defaults, auth: auth, isDemo: { demo }, now: { clock.now })
+        return Harness(c: c, log: log, storage: storage, clock: clock)
     }
 
     @Test func launchDoesNotPrompt() async {
-        let (c, log) = make(status: .notDetermined)
-        #expect(c.settings.notify)
-        await c.sceneBecameActive()
-        #expect(await log.requests == 0)
+        let h = make(status: .notDetermined)
+        #expect(h.c.settings.notify)
+        await h.c.sceneBecameActive()
+        #expect(await h.log.requests == 0)
+    }
+
+    /// App Review: a fresh install sees a non-empty timeline, seeds it all as seen and never asks.
+    @Test func firstLaunchSeedsTimelineWithoutPrompt() async {
+        let h = make(status: .notDetermined, events: [Self.fresh, Self.stale], seen: nil)
+        await h.c.sceneBecameActive()
+        #expect(await h.log.requests == 0)
+        #expect(h.storage.seenKeys() == [Self.freshKey, Self.staleKey])
     }
 
     @Test func demoNeverPrompts() async {
-        let (c, log) = make(status: .notDetermined, newEvent: true, demo: true)
-        await c.sceneBecameActive()
-        c.settings.notify = false
-        c.settings.notify = true
-        await settle()
-        #expect(await log.requests == 0)
+        let h = make(status: .notDetermined, events: [Self.fresh], demo: true)
+        await h.c.sceneBecameActive()
+        h.c.settings.notify = false
+        h.c.settings.notify = true
+        await h.c.permissionTask?.value
+        #expect(await h.log.requests == 0)
     }
 
-    /// The first notification that would post asks; denied turns notify off and posts nothing.
+    /// The first notification that would post asks; denied turns notify off and posts nothing,
+    /// and the next check (notify off) records the event as seen.
     @Test func firstPostPromptsAndDenialTurnsNotifyOff() async {
-        let (c, log) = make(status: .notDetermined, newEvent: true)
-        await c.sceneBecameActive()
-        #expect(await log.requests == 1)
-        #expect(!c.settings.notify)
+        let h = make(status: .notDetermined, events: [Self.fresh])
+        await h.c.sceneBecameActive()
+        #expect(await h.log.requests == 1)
+        #expect(!h.c.settings.notify)
+        #expect(h.storage.seenKeys()?.contains(Self.freshKey) == false)
+        h.clock.advance(61)
+        await h.c.refreshNow()
+        #expect(h.storage.seenKeys()?.contains(Self.freshKey) == true)
     }
 
-    /// Control: a background refresh cannot show the prompt, so it never asks.
+    /// Control: a background refresh cannot show the prompt, so it never asks; the event stays
+    /// unseen for the next foreground check.
     @Test func backgroundPostDoesNotPrompt() async {
-        let (c, log) = make(status: .notDetermined, newEvent: true)
-        await c.refreshNow()
-        #expect(await log.requests == 0)
-        #expect(c.settings.notify)
+        let h = make(status: .notDetermined, events: [Self.fresh])
+        await h.c.refreshNow()
+        #expect(await h.log.requests == 0)
+        #expect(h.c.settings.notify)
+        #expect(h.storage.seenKeys()?.contains(Self.freshKey) == false)
+    }
+
+    /// A backlog older than a day is marked seen without posting (or prompting); a fresh one is not.
+    @Test func staleBacklogIsSeenWithoutPrompt() async {
+        let h = make(status: .notDetermined, events: [Self.stale])
+        await h.c.sceneBecameActive()
+        #expect(await h.log.requests == 0)
+        #expect(h.storage.seenKeys() == [Self.staleKey])
     }
 
     @Test func turningNotifyOnPrompts() async {
-        let (c, log) = make(status: .notDetermined, afterRequest: .authorized)
-        c.settings.notify = false
-        c.settings.notify = true
-        await settle { await log.requests > 0 }
-        #expect(await log.requests == 1)
-        #expect(c.settings.notify)
+        let h = make(status: .notDetermined, afterRequest: .authorized)
+        h.c.settings.notify = false
+        h.c.settings.notify = true
+        await h.c.permissionTask?.value
+        #expect(await h.log.requests == 1)
+        #expect(h.c.settings.notify)
+        #expect(!h.c.notifyDenied)
     }
 
-    /// Lets the settings `didSet` task run: until `done`, or a bounded number of yields.
-    private func settle(until done: () async -> Bool = { false }) async {
-        for _ in 0..<200 {
-            if await done() { return }
-            await Task.yield()
-        }
+    /// Already denied in iOS Settings: the toggle snaps back off and Settings says why.
+    @Test func turningNotifyOnWhileDeniedSnapsBack() async {
+        let h = make(status: .denied)
+        h.c.settings.notify = false
+        h.c.settings.notify = true
+        await h.c.permissionTask?.value
+        #expect(!h.c.settings.notify)
+        #expect(h.c.notifyDenied)
     }
+
+    @Test func freshnessIsADay() {
+        let e = { (at: Date?, day: String) in
+            ResetEvent(id: "x", day: day, kind: .reset, summary: "", url: nil, at: at, confirmed: true)
+        }
+        let now = Self.start // 2027-01-15T08:00:00Z
+        #expect(ResetRadarController.isFresh(e(now.addingTimeInterval(-23 * 3600), "2027-01-14"), now: now))
+        #expect(!ResetRadarController.isFresh(e(now.addingTimeInterval(-25 * 3600), "2027-01-14"), now: now))
+        #expect(ResetRadarController.isFresh(e(nil, "2027-01-14"), now: now))
+        #expect(!ResetRadarController.isFresh(e(nil, "2027-01-13"), now: now))
+    }
+}
+
+private final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Date
+    init(_ start: Date) { current = start }
+    var now: Date { lock.withLock { current } }
+    func advance(_ seconds: TimeInterval) { lock.withLock { current = current.addingTimeInterval(seconds) } }
 }
 
 private actor AuthLog {

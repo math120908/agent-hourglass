@@ -27,6 +27,12 @@ final class ResetRadarController: NSObject, UNUserNotificationCenterDelegate {
     /// Submitting an unregistered id throws an ObjC exception, so scheduling waits for registration.
     @ObservationIgnored private var isRegistered = false
     @ObservationIgnored private let auth: NotificationAuth
+    /// The permission request started by turning `notify` on; tests await it.
+    @ObservationIgnored private(set) var permissionTask: Task<Void, Never>?
+    /// Set when a request found notifications denied (and turned `notify` off); Settings explains it.
+    private(set) var notifyDenied = false
+    /// Events older than this are not news: marked seen without posting, so a backlog never replays.
+    nonisolated static let maxNotifyAge: TimeInterval = 24 * 3600
 
     /// Notification authorization seam; tests inject a fake.
     struct NotificationAuth: Sendable {
@@ -88,7 +94,7 @@ final class ResetRadarController: NSObject, UNUserNotificationCenterDelegate {
             defaults.set(settings.notify, forKey: Self.notifyKey)
             defaults.set(settings.notifyCredits, forKey: Self.notifyCreditsKey)
             if settings.notify, !oldValue.notify {
-                Task { await requestPermission() }
+                permissionTask = Task { await requestPermission() }
             }
         }
     }
@@ -138,7 +144,8 @@ final class ResetRadarController: NSObject, UNUserNotificationCenterDelegate {
     private func requestPermission() async {
         guard !isDemo() else { return }
         await auth.request()
-        if await auth.status() == .denied { settings.notify = false }
+        notifyDenied = await auth.status() == .denied
+        if notifyDenied { settings.notify = false }
     }
 
     /// Re-reads the demo flag. On: sample events. Off after being on: a live check (or the feed's
@@ -166,8 +173,11 @@ final class ResetRadarController: NSObject, UNUserNotificationCenterDelegate {
         let settings = settings
         let toNotify = await feed.check(settings: settings)
         events = await feed.events
-        guard settings.notify, !toNotify.isEmpty else { return }
-        let posted = await post(toNotify, mayPrompt: mayPrompt)
+        let at = now()
+        await feed.markNotified(toNotify.filter { !Self.isFresh($0, now: at) })
+        let fresh = toNotify.filter { Self.isFresh($0, now: at) }
+        guard settings.notify, !fresh.isEmpty else { return }
+        let posted = await post(fresh, mayPrompt: mayPrompt)
         await feed.markNotified(posted)
     }
 
@@ -194,6 +204,16 @@ final class ResetRadarController: NSObject, UNUserNotificationCenterDelegate {
             }
         }
         return posted
+    }
+
+    /// Within `maxNotifyAge` of `now`. A day-only event counts from the end of its (UTC) day.
+    nonisolated static func isFresh(_ e: ResetEvent, now: Date) -> Bool {
+        let dayIn = DateFormatter()
+        dayIn.locale = Locale(identifier: "en_US_POSIX")
+        dayIn.timeZone = TimeZone(identifier: "UTC")
+        dayIn.dateFormat = "yyyy-MM-dd"
+        guard let when = e.at ?? dayIn.date(from: e.day).map({ $0.addingTimeInterval(24 * 3600) }) else { return false }
+        return now.timeIntervalSince(when) < maxNotifyAge
     }
 
     nonisolated static func truncated(_ s: String, _ n: Int) -> String {
