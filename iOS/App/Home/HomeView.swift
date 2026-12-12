@@ -7,12 +7,14 @@ struct HomeView: View {
     let addMenu: AnyView
     let onSignIn: (AccountEntry) -> Void
     let openSettings: () -> Void
+    let sample: SampleControls
 
-    init(model: AppModel, addMenu: AnyView, onSignIn: @escaping (AccountEntry) -> Void, openSettings: @escaping () -> Void) {
+    init(model: AppModel, addMenu: AnyView, onSignIn: @escaping (AccountEntry) -> Void, openSettings: @escaping () -> Void, sample: SampleControls) {
         self.model = model
         self.addMenu = addMenu
         self.onSignIn = onSignIn
         self.openSettings = openSettings
+        self.sample = sample
     }
 
     var body: some View {
@@ -32,10 +34,18 @@ struct HomeView: View {
                     )
                 },
                 openSettings: openSettings,
-                refresh: { await model.refresh() }
+                refresh: { await model.refresh() },
+                sample: sample
             )
         }
     }
+}
+
+/// Demo mode entry and exit. `enter` nil hides "Try with sample data".
+struct SampleControls {
+    var isOn = false
+    var enter: (() -> Void)?
+    var exit: () -> Void = {}
 }
 
 /// Model-free body of `HomeView`, so snapshots can drive it from fixtures.
@@ -49,6 +59,7 @@ struct HomeContent: View {
     var actions: (AccountEntry) -> CardActions
     var openSettings: () -> Void
     var refresh: () async -> Void
+    var sample = SampleControls()
     var calendar: Calendar = .current
 
     @Environment(\.appTheme) private var theme
@@ -65,6 +76,11 @@ struct HomeContent: View {
                             Label("No accounts", systemImage: "person.crop.circle.badge.plus")
                         } actions: {
                             addMenu
+                            if let enter = sample.enter {
+                                Button("Try with sample data", action: enter)
+                                    .buttonStyle(.bordered)
+                                    .padding(.top, 8)
+                            }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
@@ -94,6 +110,7 @@ struct HomeContent: View {
     private var list: some View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
+                        if sample.isOn { SampleBanner(exit: sample.exit) }
                         if !entries.isEmpty {
                             HomeHeader(state: state, calendar: calendar)
                                 .padding(.horizontal, 4)
@@ -193,6 +210,31 @@ struct HomeContent: View {
             get: { !collapsed.contains(id) },
             set: { if $0 { collapsed.remove(id) } else { collapsed.insert(id) } }
         )
+    }
+}
+
+/// Demo mode marker above the cards: says the data is not real and offers the way out.
+struct SampleBanner: View {
+    var exit: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "info.circle")
+                .foregroundStyle(.secondary)
+            Text("Sample data")
+                .font(.subheadline.weight(.semibold))
+            Spacer(minLength: 8)
+            // Prominent keeps white-on-accent legible on the dark glass surface.
+            Button("Exit", action: exit)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .accessibilityLabel("Exit sample data")
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 10)
+        .padding(.vertical, 8)
+        .glassCardBackground()
+        .accessibilityElement(children: .contain)
     }
 }
 

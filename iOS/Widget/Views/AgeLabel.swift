@@ -1,5 +1,20 @@
 import SwiftUI
 
+/// Demo mode's marker: sample data is never mistaken for a real account.
+struct SampleTag: View {
+    var style: WidgetRenderStyle
+
+    var body: some View {
+        Text("Sample")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(style.text(.secondary))
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(Capsule().strokeBorder(style.text(.tertiary), lineWidth: 1))
+            .lineLimit(1)
+    }
+}
+
 /// Glyph plus age. Fresh: clock, tertiary. Stale: clock, orange. Sign-in needed: sign-in glyph, red.
 struct AgeLabel: View {
     var text: String

@@ -17,6 +17,11 @@ final class ResetRadarController: NSObject, UNUserNotificationCenterDelegate {
     nonisolated private static let log = Logger(subsystem: "cc.kuoc.agent-hourglass", category: "ResetRadar")
 
     private(set) var events: [ResetEvent]
+    /// Demo mode: `events` are `SampleData`'s, and nothing is fetched, notified or scheduled.
+    private(set) var isSample = false
+    /// Read on every check (not cached), so a cold or background launch in demo mode never reaches the feed.
+    @ObservationIgnored private let isDemo: @MainActor () -> Bool
+    @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let feed: ResetRadarFeed?
     @ObservationIgnored private let defaults: UserDefaults
     /// Submitting an unregistered id throws an ObjC exception, so scheduling waits for registration.
@@ -38,10 +43,14 @@ final class ResetRadarController: NSObject, UNUserNotificationCenterDelegate {
         events: [ResetEvent] = [],
         feed: ResetRadarFeed? = nil,
         defaults: UserDefaults = .standard,
-        auth: NotificationAuth = .live
+        auth: NotificationAuth = .live,
+        isDemo: @escaping @MainActor () -> Bool = { false },
+        now: @escaping () -> Date = Date.init
     ) {
         self.events = events
         self.feed = feed
+        self.isDemo = isDemo
+        self.now = now
         self.defaults = defaults
         self.auth = auth
         Self.registerDefaults(defaults)
@@ -60,10 +69,10 @@ final class ResetRadarController: NSObject, UNUserNotificationCenterDelegate {
         return "AgentHourglass/\(version) (+https://github.com/math120908/agent-hourglass)"
     }
 
-    /// Live controller hitting codex-reset.com.
+    /// Live controller hitting codex-reset.com, except in demo mode (the App Group flag).
     static func live() -> ResetRadarController {
         let feed = ResetRadarFeed(http: HTTPClient(), storage: UserDefaultsResetRadarStorage(), userAgent: userAgent)
-        return ResetRadarController(feed: feed)
+        return ResetRadarController(feed: feed, isDemo: { DemoMode.isOn(AppGroup.defaults) })
     }
 
     nonisolated static func registerDefaults(_ defaults: UserDefaults) {
@@ -111,7 +120,7 @@ final class ResetRadarController: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func scheduleBackgroundRefresh(now: Date = Date()) {
-        guard isRegistered else { return }
+        guard isRegistered, !isDemo() else { return }
         do { try BGTaskScheduler.shared.submit(Self.refreshRequest(now: now)) } catch {
             Self.log.info("bg refresh submit failed error=\(String(describing: type(of: error)), privacy: .public)")
         }
@@ -125,7 +134,26 @@ final class ResetRadarController: NSObject, UNUserNotificationCenterDelegate {
         scheduleBackgroundRefresh()
     }
 
+    /// Re-reads the demo flag. On: sample events. Off after being on: a live check (or the feed's
+    /// stored timeline when throttled) and the background task re-armed.
+    func demoModeChanged() async {
+        if showSampleIfDemo() { return }
+        guard isSample else { return }
+        await refreshNow()
+        scheduleBackgroundRefresh()
+    }
+
+    /// In demo mode replaces `events` with `SampleData` at `now()` and returns true.
+    private func showSampleIfDemo() -> Bool {
+        guard isDemo() else { return false }
+        isSample = true
+        events = SampleData.resetEvents(now: now())
+        return true
+    }
+
     func refreshNow() async {
+        if showSampleIfDemo() { return }
+        if isSample { isSample = false; events = [] }
         guard let feed else { return }
         let settings = settings
         let toNotify = await feed.check(settings: settings)

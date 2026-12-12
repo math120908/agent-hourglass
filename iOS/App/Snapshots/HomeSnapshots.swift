@@ -15,7 +15,8 @@ enum HomeSnapshots {
             state.isOffline = true
             return home(state)
         },
-        SnapshotScene(name: "home-empty", size: .device) { _ in home(AppState(), entries: []) },
+        SnapshotScene(name: "home-empty", size: .device) { _ in home(AppState(), entries: [], sample: SampleControls(enter: {})) },
+        SnapshotScene(name: "home-sample", size: .device) { _ in home(Fixtures.appState(), sample: SampleControls(isOn: true)) },
         SnapshotScene(name: "home-reset-radar", size: .device) { _ in
             let defaults = UserDefaults(suiteName: "snapshot-radar-\(UUID().uuidString)")!
             let radar = ResetRadarController(events: Fixtures.resetEvents, defaults: defaults)
@@ -32,7 +33,7 @@ enum HomeSnapshots {
         },
     ]
 
-    @MainActor private static func home(_ state: AppState, entries: [AccountEntry] = Fixtures.entries) -> AnyView {
+    @MainActor private static func home(_ state: AppState, entries: [AccountEntry] = Fixtures.entries, sample: SampleControls = SampleControls()) -> AnyView {
         var settings = DisplaySettings.default
         settings.hour24 = .on
         let add = Menu {
@@ -52,6 +53,7 @@ enum HomeSnapshots {
                 actions: { _ in CardActions() },
                 openSettings: {},
                 refresh: {},
+                sample: sample,
                 calendar: Fixtures.calendar
             )
         )

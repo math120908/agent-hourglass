@@ -4,7 +4,8 @@ import Observation
 /// App-side owner of `DisplaySettings`. Every change is saved and the widget timelines reload.
 @MainActor @Observable
 final class DisplaySettingsStore {
-    private let defaults: UserDefaults
+    /// Also holds the demo mode flag (`DemoMode`); App Group defaults in the app.
+    let defaults: UserDefaults
 
     var settings: DisplaySettings {
         didSet {

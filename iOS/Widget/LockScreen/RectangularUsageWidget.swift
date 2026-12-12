@@ -74,7 +74,12 @@ struct RectangularUsageView: View {
                 ProviderIcon(kind: c.kind, size: 10)
                 Text(c.name).lineLimit(1)
                 Spacer(minLength: 2)
-                AgeLabel(text: c.ageText, freshness: c.freshness, style: style)
+                // Too narrow for both: the sample's age means nothing anyway.
+                if entry.isSample {
+                    SampleTag(style: style)
+                } else {
+                    AgeLabel(text: c.ageText, freshness: c.freshness, style: style)
+                }
             }
             .font(.system(size: 11, weight: .semibold))
             ForEach(c.rows, id: \.key) { row in

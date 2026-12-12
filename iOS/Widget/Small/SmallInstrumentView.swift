@@ -31,6 +31,7 @@ struct SmallInstrumentView: View {
                 }
                 Spacer(minLength: 0)
                 HStack {
+                    if entry.isSample { SampleTag(style: style) }
                     Spacer()
                     if let age = c.ageText { AgeLabel(text: age, freshness: c.freshness, style: style) }
                 }

@@ -12,20 +12,32 @@ final class AppModel {
     fileprivate(set) var entries: [AccountEntry] = []
     let service: AccountService
     var focusedAccount: AccountID?
+    /// Demo mode: sample accounts from `SampleData`, no registry, Keychain or network; the Poller runs with no clients.
+    /// Persisted in `displayStore.defaults` (App Group) so the widget shows the same data.
+    private(set) var isDemo: Bool
 
     private let env: UsageEnvironment
     var http: HTTPClient { env.http }
     let displayStore: DisplaySettingsStore
     private let now: @Sendable () -> Date
     private let poller: Poller
+    /// `WidgetReloader.reloadAll`; tests count calls.
+    private let reloadWidgets: @MainActor () -> Void
     private static let log = Logger(subsystem: "cc.kuoc.agent-hourglass", category: "AppModel")
     static let pollFloor: Duration = .seconds(60)
 
-    init(env: UsageEnvironment, displayStore: DisplaySettingsStore, now: @escaping @Sendable () -> Date = { Date() }) {
+    init(
+        env: UsageEnvironment,
+        displayStore: DisplaySettingsStore,
+        now: @escaping @Sendable () -> Date = { Date() },
+        reloadWidgets: @escaping @MainActor () -> Void = { WidgetReloader.reloadAll() }
+    ) {
         self.env = env
         self.displayStore = displayStore
         self.now = now
+        self.reloadWidgets = reloadWidgets
         appState = AppState(now: now)
+        isDemo = DemoMode.isOn(displayStore.defaults)
         let box = WeakBox()
         poller = Poller(clients: [], clock: ContinuousClock(), now: now, floor: Self.pollFloor) { id, outcome in
             await MainActor.run { box.model?.deliver(id, outcome) }
@@ -65,6 +77,13 @@ final class AppModel {
             entries = []
         }
         entries = supported(entries)
+        // A real account always wins over a flag left on. A foreground during the registry read may
+        // already have shown the sample, so its cards go too; the widget still shows it until told.
+        if isDemo, !entries.isEmpty {
+            clearSample()
+            reloadWidgets()
+        }
+        if isDemo { return showSample() }
         let interval = await poller.interval
         appState.effectiveInterval = interval
         let t = now()
@@ -75,6 +94,9 @@ final class AppModel {
     }
 
     func scenePhaseChanged(_ phase: ScenePhase) async {
+        // Re-stamping keeps the sample's ages and resets current. The Poller still starts (it has no
+        // clients in demo mode), so an account added after Exit or straight from the sample is polled.
+        if isDemo, phase == .active { showSample() }
         switch phase {
         case .active:
             await withBackgroundTask("foreground-poll") { [self] in
@@ -87,7 +109,7 @@ final class AppModel {
         case .background:
             await poller.stop()
             await poller.setForeground(false)
-            WidgetReloader.reloadAll()
+            reloadWidgets()
         default:
             break
         }
@@ -95,6 +117,7 @@ final class AppModel {
 
     /// Manual refresh. The Poller floor, client backoff and shared cache still gate each provider.
     func refresh() async {
+        if isDemo { return showSample() }
         await withBackgroundTask("manual-poll") { [self] in await poller.refreshAll(force: true) }
     }
 
@@ -107,12 +130,13 @@ final class AppModel {
             finishAdd()
             throw error
         }
+        if isDemo { clearSample() }
         await reloadEntries()
         if let e = entries.first(where: { $0.id == id }) {
             seed(e, interval: appState.effectiveInterval, at: now())
         }
         finishAdd()
-        WidgetReloader.reloadAll()
+        reloadWidgets()
         return id
     }
 
@@ -129,15 +153,26 @@ final class AppModel {
     }
 
     func rename(_ id: AccountID, to name: String) async throws {
+        if isDemo {
+            guard let i = entries.firstIndex(where: { $0.id == id }) else { return }
+            entries[i].displayName = name
+            appState.names[id] = name
+            return
+        }
         try await env.registry.rename(id, to: name)
         await reloadEntries()
-        WidgetReloader.reloadAll()
+        reloadWidgets()
     }
 
     func reorder(_ ids: [AccountID]) async throws {
+        if isDemo {
+            entries = ids.compactMap { id in entries.first { $0.id == id } }
+            appState.accounts = entries.map(\.id)
+            return
+        }
         try await env.registry.reorder(ids)
         await reloadEntries()
-        WidgetReloader.reloadAll()
+        reloadWidgets()
     }
 
     /// Deletes the Keychain item, snapshot, backoff and registry entry, then drops the card.
@@ -145,6 +180,10 @@ final class AppModel {
         entries.removeAll { $0.id == id }
         dropState(id)
         if focusedAccount == id { focusedAccount = nil }
+        if isDemo {
+            if entries.isEmpty { await exitDemo() }
+            return
+        }
         do {
             try await service.remove(id)
         } catch {
@@ -155,7 +194,7 @@ final class AppModel {
             throw error
         }
         await poller.remove(client: id)
-        WidgetReloader.reloadAll()
+        reloadWidgets()
     }
 
     func setRefreshMinutes(_ m: Int) async {
@@ -218,7 +257,7 @@ final class AppModel {
             await previous?.value
             do {
                 try await registry.setStatus(id, raw)
-                if raw != "ok" { WidgetReloader.reloadAll() }
+                if raw != "ok" { reloadWidgets() }
             } catch {
                 Self.log.error("status persist failed error=\(String(describing: type(of: error)), privacy: .public)")
             }
@@ -232,7 +271,54 @@ final class AppModel {
         let t = now()
         guard WidgetReloader.shouldReload(lastReload: lastPollReload, now: t) else { return }
         lastPollReload = t
-        WidgetReloader.reloadAll()
+        reloadWidgets()
+    }
+
+    // MARK: - Demo mode
+
+    /// "Try with sample data": shows `SampleData` and tells the widget to do the same.
+    func enterDemo() {
+        guard !isDemo, entries.isEmpty else { return }
+        setDemoFlag(true)
+        showSample()
+        reloadWidgets()
+    }
+
+    /// "Exit": drops the sample accounts and reloads the real (registry) state.
+    func exitDemo() async {
+        guard isDemo else { return }
+        clearSample()
+        await load()
+        reloadWidgets()
+    }
+
+    private func setDemoFlag(_ on: Bool) {
+        isDemo = on
+        DemoMode.set(on, in: displayStore.defaults)
+    }
+
+    /// Tests: whether the foreground Poller loop is running.
+    func pollerIsRunning() async -> Bool { await poller.isRunning }
+
+    /// Replaces all account state with `SampleData` at `now()`; fresh, fetched 40 s ago.
+    private func showSample() {
+        let t = now()
+        let sample = SampleData.demo(now: t)
+        entries = sample.entries
+        appState.accounts = sample.entries.map(\.id)
+        for e in sample.entries {
+            appState.names[e.id] = e.displayName
+            appState.snapshots[e.id] = sample.snapshots[e.id]
+            appState.statuses[e.id] = .fresh
+            appState.lastSuccess[e.id] = t.addingTimeInterval(-40)
+        }
+    }
+
+    /// Turns the flag off and removes every sample card (an add keeps going with the real account).
+    private func clearSample() {
+        setDemoFlag(false)
+        for id in SampleData.ids { dropState(id) }
+        entries.removeAll { SampleData.ids.contains($0.id) }
     }
 
     // MARK: - private

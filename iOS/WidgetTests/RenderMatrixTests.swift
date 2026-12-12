@@ -85,6 +85,16 @@ final class RenderMatrixTests: XCTestCase {
         for (variant, settings) in [("remaining", remaining), ("countdown", countdown), ("12h", hour12)] {
             cases.append(Case(name: "small-glass-fullcolor-dark-\(variant)", family: .small, mode: smallModes[1], entry: F.entry(F.claudeMax, settings: settings)))
         }
+        // Demo mode's "Sample" tag.
+        for (name, family, mode, theme) in [
+            ("small-glass-fullcolor-light-sample", Family.small, smallModes[0], Theme.glass),
+            ("small-instrument-fullcolor-dark-sample", .small, smallModes[1], .instrument),
+            ("rectangular-glass-vibrant-sample", .rectangular, vibrant, .glass),
+        ] {
+            var entry = F.entry(F.claudeMax, theme: theme)
+            entry.isSample = true
+            cases.append(Case(name: name, family: family, mode: mode, entry: entry))
+        }
         return cases
     }
 
@@ -119,8 +129,8 @@ final class RenderMatrixTests: XCTestCase {
         }
         let dir = URL(fileURLWithPath: out)
         let cases = Self.matrix
-        XCTAssertEqual(cases.count, 46)
-        XCTAssertEqual(Set(cases.map(\.name)).count, 46)
+        XCTAssertEqual(cases.count, 49)
+        XCTAssertEqual(Set(cases.map(\.name)).count, 49)
         for c in cases {
             let url = dir.appendingPathComponent("\(c.name).png")
             try RenderHarness.render(Self.view(c), size: c.family.size, backdrop: c.mode.backdrop, to: url)
@@ -140,6 +150,9 @@ final class RenderMatrixTests: XCTestCase {
             let data = try Data(contentsOf: dir.appendingPathComponent("small-glass-fullcolor-dark-\(variant).png"))
             XCTAssertNotEqual(data, base, "\(variant) renders identical to its base")
         }
+        let light = try Data(contentsOf: dir.appendingPathComponent("small-glass-fullcolor-light.png"))
+        let tagged = try Data(contentsOf: dir.appendingPathComponent("small-glass-fullcolor-light-sample.png"))
+        XCTAssertNotEqual(tagged, light, "the Sample tag renders nothing")
     }
 
     /// Fraction of pixels that differ from the backdrop by more than a small threshold.

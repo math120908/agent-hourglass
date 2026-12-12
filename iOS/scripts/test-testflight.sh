@@ -15,6 +15,7 @@
 #   verify-device-* / verify-orientation-*: the app and widget must target iPhone + iPad (UIDeviceFamily
 #               exactly [1,2]); the app is portrait only on iPhone and lists all four ~ipad orientations
 #               (ITMS-90474).
+#   verify-encryption-*: the app Info.plist must carry ITSAppUsesNonExemptEncryption exactly false.
 #   verify-*:   --verify-archive / --verify-ipa pass a good fixture; each mutated fixture (versions vs each
 #               other and project.yml, bundle ids, GitCommit, entitlements compared as exact plist values,
 #               signing identity and team) exits 1 with a message naming the failed check.
@@ -113,7 +114,8 @@ for p in "$app:cc.kuoc.agent-hourglass.ios" "$app/PlugIns/W.appex:cc.kuoc.agent-
     -c 'Add :UISupportedInterfaceOrientations~ipad:0 string UIInterfaceOrientationPortrait' \
     -c 'Add :UISupportedInterfaceOrientations~ipad:1 string UIInterfaceOrientationPortraitUpsideDown' \
     -c 'Add :UISupportedInterfaceOrientations~ipad:2 string UIInterfaceOrientationLandscapeLeft' \
-    -c 'Add :UISupportedInterfaceOrientations~ipad:3 string UIInterfaceOrientationLandscapeRight' "$f" >/dev/null
+    -c 'Add :UISupportedInterfaceOrientations~ipad:3 string UIInterfaceOrientationLandscapeRight' \
+    -c 'Add :ITSAppUsesNonExemptEncryption bool false' "$f" >/dev/null
   # The internal-only export stamps the app (not the widget) Info.plist, as in the 261023.201712 ipa.
   if [ "${4:-dev}" = dist ] && [ "$d" = "$app" ]; then /usr/libexec/PlistBuddy -c 'Add :TFInternalTestingOnly bool true' "$f" >/dev/null; fi
   sign_fake "$d" "${4:-dev}" "${p#*:}"
@@ -593,6 +595,11 @@ vcase verify-orientation-ipad-missing archive 'UISupportedInterfaceOrientations~
   'pbe $A/Info.plist "Delete :UISupportedInterfaceOrientations~ipad"'
 vcase verify-orientation-ipad-partial ipa 'UISupportedInterfaceOrientations~ipad' \
   'pbe $A/Info.plist "Delete :UISupportedInterfaceOrientations~ipad:1"'
+# encryption-*: the app declares ITSAppUsesNonExemptEncryption false (export compliance).
+vcase verify-encryption-missing archive 'ITSAppUsesNonExemptEncryption' 'pbe $A/Info.plist "Delete :ITSAppUsesNonExemptEncryption"'
+vcase verify-encryption-true ipa 'ITSAppUsesNonExemptEncryption' 'pbe $A/Info.plist "Set :ITSAppUsesNonExemptEncryption true"'
+vcase verify-encryption-string archive 'ITSAppUsesNonExemptEncryption' \
+  'pbe $A/Info.plist "Delete :ITSAppUsesNonExemptEncryption"; pbe $A/Info.plist "Add :ITSAppUsesNonExemptEncryption string false"'
 vcase verify-git-commit archive 'GitCommit' 'pbe $A/Info.plist "Set :GitCommit deadbee"'
 # google-secret-*: a built plist carrying AHGoogleClientSecret is refused whatever set it; empty is fine.
 vcase verify-google-secret-widget archive 'Google client secret' 'pbe $W/Info.plist "Add :AHGoogleClientSecret string test-secret"'

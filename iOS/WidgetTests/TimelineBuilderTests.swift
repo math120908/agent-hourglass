@@ -63,7 +63,8 @@ final class TimelineBuilderTests: XCTestCase {
             loadEntries: { [e] },
             loadSettings: { (.default, .glass) },
             now: { F.now },
-            timeout: timeout
+            timeout: timeout,
+            isDemo: { false }
         )
     }
 
@@ -139,7 +140,8 @@ final class TimelineBuilderTests: XCTestCase {
             loadEntries: { loaded },
             loadSettings: { (.default, .glass) },
             now: { F.now },
-            timeout: 20
+            timeout: 20,
+            isDemo: { false }
         ).makeTimeline(intent: SelectAccountMetersIntent(), family: .small)
         let first = try XCTUnwrap(t.entries.first)
         XCTAssertEqual(WidgetFreshness.freshness(fetchedAt: first.snapshot?.fetchedAt, status: first.status, at: first.date), .failed(.needsLogin))
