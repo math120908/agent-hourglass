@@ -59,7 +59,12 @@ struct SettingsView: View {
             } header: {
                 Text("Codex reset radar")
             } footer: {
-                Text("Data from codex-reset.com, checked about hourly in the background; iOS decides exact timing.")
+                VStack(alignment: .leading, spacing: 4) {
+                    if radar.notifyDenied, !radar.settings.notify {
+                        Text("Notifications are off for Agent Hourglass in iOS Settings.")
+                    }
+                    Text("Data from codex-reset.com, checked about hourly in the background; iOS decides exact timing.")
+                }
             }
             Section {
                 NavigationLink("About") { AboutView(diagnostics: model.diagnosticsReport) }
