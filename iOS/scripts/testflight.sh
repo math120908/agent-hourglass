@@ -57,7 +57,7 @@ plist_is() {
 # Bundle checks on <app> (and its widget appex). <dist>=1 (the exported .ipa) also requires get-task-allow
 # false and an Apple Distribution signature: automatic signing archives with the development identity.
 verify_bundles() { # <app> <build> <commit> <dist> <label>
-  local app=$1 build=$2 commit=$3 dist=$4 label=$5 appex a w b id name ent sig l team auth
+  local app=$1 build=$2 commit=$3 dist=$4 label=$5 appex a w b id name ent sig l team auth enc
   appex=$(echo "$app"/PlugIns/*.appex)
   [ -d "$app" ] || die "verify: no app in $label"
   [ -d "$appex" ] || die "verify: no widget appex in $label"
@@ -81,6 +81,10 @@ verify_bundles() { # <app> <build> <commit> <dist> <label>
   plist_is "$app/Info.plist" UISupportedInterfaceOrientations '["UIInterfaceOrientationPortrait"]' app
   plist_is "$app/Info.plist" 'UISupportedInterfaceOrientations~ipad' \
     '["UIInterfaceOrientationPortrait","UIInterfaceOrientationPortraitUpsideDown","UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"]' app
+  # Export compliance: the app uses only exempt encryption (HTTPS), so ASC asks nothing per build.
+  # plutil cannot print a bare bool as JSON, so this one is read raw and must be a real bool.
+  enc=$(/usr/bin/plutil -extract ITSAppUsesNonExemptEncryption raw -expect bool -o - "$app/Info.plist" 2>/dev/null) || enc=missing
+  [ "$enc" = false ] || die "verify: app ITSAppUsesNonExemptEncryption is $enc, want false"
   # The internal-only export stamps the app Info.plist (seen in the 261023.201712 ipa); the archive has none.
   if [ "$dist" = 1 ] && [ "$(plist TFInternalTestingOnly "$app/Info.plist")" != true ]; then
     die "verify: app TFInternalTestingOnly is not true"
