@@ -12,7 +12,7 @@ final class AppModel {
     fileprivate(set) var entries: [AccountEntry] = []
     let service: AccountService
     var focusedAccount: AccountID?
-    /// Demo mode: sample accounts from `SampleData`, no registry, Keychain, Poller or network.
+    /// Demo mode: sample accounts from `SampleData`, no registry, Keychain or network; the Poller runs with no clients.
     /// Persisted in `displayStore.defaults` (App Group) so the widget shows the same data.
     private(set) var isDemo: Bool
 
