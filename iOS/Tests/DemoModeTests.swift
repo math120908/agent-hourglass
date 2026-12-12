@@ -15,41 +15,110 @@ private final class CountingTransport: HTTPTransport, @unchecked Sendable {
     }
 }
 
+/// A settable clock (and call counter) shared with the model under test.
+private final class Box<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var v: T
+    init(_ v: T) { self.v = v }
+    var value: T {
+        get { lock.withLock { v } }
+        set { lock.withLock { v = newValue } }
+    }
+}
+
 @MainActor
 struct DemoModeTests {
     private let now = Date()
 
-    private func make(defaults: UserDefaults = UserDefaults(suiteName: UUID().uuidString)!) throws -> (AppModel, UsageEnvironment, CountingTransport, UserDefaults) {
+    private func make(
+        defaults: UserDefaults = UserDefaults(suiteName: UUID().uuidString)!,
+        clock: Box<Date>? = nil,
+        reloads: Box<Int>? = nil
+    ) throws -> (AppModel, UsageEnvironment, CountingTransport, UserDefaults) {
         let tmp = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let base = try UsageEnvironment.make(base: tmp, service: "cc.kuoc.agent-hourglass.ios-tests", accessGroup: AppGroup.keychainAccessGroup)
         let transport = CountingTransport()
         let env = UsageEnvironment(directory: base.directory, registry: base.registry, store: base.store, shared: base.shared, http: HTTPClient(transport: transport))
-        let model = AppModel(env: env, displayStore: DisplaySettingsStore(defaults: defaults), now: { [now] in now })
+        let clock = clock ?? Box(now)
+        let model = AppModel(
+            env: env,
+            displayStore: DisplaySettingsStore(defaults: defaults),
+            now: { clock.value },
+            reloadWidgets: { reloads?.value += 1 }
+        )
         return (model, env, transport, defaults)
+    }
+
+    /// A registry entry plus a Keychain credential: a poll of it reaches the transport.
+    private func storeRealAccount(_ env: UsageEnvironment) async throws -> AccountID {
+        let id = AccountID(kind: .claude, remoteID: "demo-real-\(UUID().uuidString)")
+        _ = try await env.registry.load()
+        try await env.registry.upsert(realEntry(id))
+        let cred = Credential(kind: .claude, access: Secret("not-a-token"), refresh: nil, expiresAt: .distantFuture, refreshExpiresAt: nil, scopes: [])
+        try env.store.write(cred, for: id, label: "Agent Hourglass test")
+        return id
     }
 
     private func realEntry(_ id: AccountID) -> AccountEntry {
         AccountEntry(id: id, kind: .claude, displayName: "Real", remoteLogin: nil, order: 0, addedAt: now, status: "ok")
     }
 
+    /// The refresh guard re-stamps the sample at the new time and polls nothing, even with a real
+    /// account (registry + Keychain) appearing on disk after load.
     @Test func flagOnShowsSampleWithNoProviderCalls() async throws {
         let defaults = UserDefaults(suiteName: UUID().uuidString)!
         DemoMode.set(true, in: defaults)
-        let (model, env, transport, _) = try make(defaults: defaults)
+        let clock = Box(now)
+        let (model, env, transport, _) = try make(defaults: defaults, clock: clock)
         await model.load()
+        let real = try await storeRealAccount(env)
+        defer { try? env.store.delete(real) }
+        let later = now.addingTimeInterval(600)
+        clock.value = later
         await model.refresh()
         #expect(model.isDemo)
         #expect(model.entries.map(\.id) == SampleData.ids)
         #expect(model.entries.map(\.displayName) == ["Claude Max", "Claude Pro", "Codex"])
         for id in SampleData.ids {
-            #expect(model.appState.snapshots[id] == SampleData.demo(now: now).snapshots[id])
+            #expect(model.appState.snapshots[id] == SampleData.demo(now: later).snapshots[id])
             // A poll would have turned these into needsLogin (no credential) or an HTTP error.
             #expect(model.appState.statuses[id] == .fresh)
             #expect(env.shared.cache.read(id) == nil)
         }
         #expect(transport.count == 0)
         #expect(model.pendingStatusWrite == nil)
-        #expect(try await env.registry.load().isEmpty)
+        #expect(try await env.registry.load().map(\.id) == [real])
+    }
+
+    /// Foregrounding in demo mode re-stamps the sample (ages and resets stay current) and polls nothing.
+    @Test func sceneActiveInDemoRestampsWithoutPolling() async throws {
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        DemoMode.set(true, in: defaults)
+        let clock = Box(now)
+        let (model, _, transport, _) = try make(defaults: defaults, clock: clock)
+        await model.load()
+        let later = now.addingTimeInterval(3600)
+        clock.value = later
+        await model.scenePhaseChanged(.active)
+        for id in SampleData.ids {
+            #expect(model.appState.snapshots[id] == SampleData.demo(now: later).snapshots[id])
+            #expect(model.appState.lastSuccess[id] == later.addingTimeInterval(-40))
+        }
+        #expect(transport.count == 0)
+    }
+
+    /// load()'s auto-off tells the widget, which would otherwise keep showing the sample.
+    @Test func autoOffAtLoadReloadsWidgets() async throws {
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        DemoMode.set(true, in: defaults)
+        let reloads = Box(0)
+        let (model, env, _, _) = try make(defaults: defaults, reloads: reloads)
+        let real = try await storeRealAccount(env)
+        defer { try? env.store.delete(real) }
+        #expect(model.isDemo)
+        await model.load()
+        #expect(!model.isDemo)
+        #expect(reloads.value == 1)
     }
 
     /// Control for the test above: with the flag off a stored credential does reach the network.
@@ -150,5 +219,54 @@ struct DemoModeTests {
         #expect(!model.isDemo)
         #expect(model.entries.isEmpty)
         #expect(try await env.registry.load().isEmpty)
+    }
+}
+
+/// Reset radar in demo mode: the controller reads the flag itself, so a cold launch (scene active
+/// before `load()` ends) or a background launch never reaches codex-reset.com or posts.
+@MainActor
+struct DemoModeRadarTests {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func make(demo: Box<Bool>) -> (ResetRadarController, CountingTransport) {
+        let transport = CountingTransport()
+        let defaults = UserDefaults(suiteName: "test.\(UUID().uuidString)")!
+        let feed = ResetRadarFeed(
+            http: HTTPClient(transport: transport),
+            storage: UserDefaultsResetRadarStorage(defaults: defaults),
+            userAgent: "test",
+            now: { [now] in now }
+        )
+        // Authorized, so a check that found events would post: only the guard keeps it quiet.
+        let auth = ResetRadarController.NotificationAuth(status: { .authorized }, request: {})
+        let c = ResetRadarController(feed: feed, defaults: defaults, auth: auth, isDemo: { demo.value }, now: { [now] in now })
+        return (c, transport)
+    }
+
+    @Test func coldLaunchInDemoNeverFetches() async {
+        let (c, transport) = make(demo: Box(true))
+        await c.sceneBecameActive()
+        await c.refreshNow()
+        #expect(transport.count == 0)
+        #expect(c.isSample)
+        #expect(c.events == SampleData.resetEvents(now: now))
+    }
+
+    /// Sample rows are made up: no links to anyone's posts.
+    @Test func sampleEventsHaveNoLinks() {
+        #expect(SampleData.resetEvents(now: now).allSatisfy { $0.url == nil })
+    }
+
+    /// Control: Exit goes back to the live feed.
+    @Test func exitingDemoChecksTheFeedAgain() async {
+        let demo = Box(true)
+        let (c, transport) = make(demo: demo)
+        await c.demoModeChanged()
+        #expect(c.isSample)
+        demo.value = false
+        await c.demoModeChanged()
+        #expect(!c.isSample)
+        #expect(transport.count == 1)
+        #expect(c.events.isEmpty)
     }
 }

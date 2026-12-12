@@ -52,7 +52,7 @@ struct AgentHourglassApp: App {
                 .task { await start() }
                 .onOpenURL { model.handle(url: $0) }
                 // Covers enter, Exit, and an add that ends demo mode.
-                .onChange(of: model.isDemo) { Task { await syncRadarSample() } }
+                .onChange(of: model.isDemo) { Task { await radar.demoModeChanged() } }
                 .onChange(of: scenePhase) { _, phase in
                     guard !fixturesMode else { return }
                     Task { await model.scenePhaseChanged(phase) }
@@ -82,11 +82,6 @@ struct AgentHourglassApp: App {
     }
     #endif
 
-    /// Demo mode swaps the reset radar to `SampleData` events too, so the radar row has content offline.
-    @MainActor private func syncRadarSample() async {
-        await radar.showSample(model.isDemo ? SampleData.resetEvents(now: Date()) : nil)
-    }
-
     @MainActor private func start() async {
         #if DEBUG
         if await RenderHook.runIfRequested() { return }
@@ -100,7 +95,8 @@ struct AgentHourglassApp: App {
         }
         #endif
         await model.load()
-        await syncRadarSample()
+        // The radar reads the demo flag itself; this picks up load()'s auto-off.
+        await radar.demoModeChanged()
         if scenePhase == .active {
             await model.scenePhaseChanged(.active)
             await radar.sceneBecameActive()

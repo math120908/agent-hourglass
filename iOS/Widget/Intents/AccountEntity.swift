@@ -20,11 +20,13 @@ enum AccountCatalog {
         entries.sorted { $0.order < $1.order }.map { AccountEntity(id: $0.id.rawValue, name: $0.displayName, kind: $0.kind) }
     }
 
-    /// nil id gives the first entry by `order`; an id not present gives nil.
+    /// nil id gives the first entry by `order`, and so does a sample account's id once demo mode is
+    /// off (a widget set up during review). Any other id not present gives nil.
     static func resolve(_ id: String?, in entries: [AccountEntry]) -> AccountEntry? {
         let sorted = entries.sorted { $0.order < $1.order }
         guard let id else { return sorted.first }
-        return sorted.first { $0.id.rawValue == id }
+        if let match = sorted.first(where: { $0.id.rawValue == id }) { return match }
+        return SampleData.ids.contains(where: { $0.rawValue == id }) ? sorted.first : nil
     }
 
     static func providerName(_ kind: ProviderKind) -> String {

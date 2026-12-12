@@ -65,7 +65,8 @@ enum SampleData {
         ]
     }
 
-    /// Reset radar timeline (merged, newest first), shaped like codex-reset.com events.
+    /// Reset radar timeline (merged, newest first), shaped like codex-reset.com events. Made up, so no
+    /// links: a row with no URL is not tappable.
     static func resetEvents(now: Date) -> [ResetEvent] {
         let day = DateFormatter()
         day.locale = Locale(identifier: "en_US_POSIX")
@@ -78,7 +79,7 @@ enum SampleData {
                 day: day.string(from: at),
                 kind: kind,
                 summary: summary,
-                url: URL(string: "https://x.com/thsottiaux/status/\(id)"),
+                url: nil,
                 at: at,
                 confirmed: confirmed
             )

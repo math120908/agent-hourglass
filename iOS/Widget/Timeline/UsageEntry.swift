@@ -11,6 +11,8 @@ struct UsageEntry: TimelineEntry {
     var settings: DisplaySettings
     var theme: Theme
     var relevance: TimelineEntryRelevance?
+    /// Demo mode: the views add a "Sample" tag.
+    var isSample = false
 }
 
 struct TimelineInput: Sendable {
@@ -22,6 +24,7 @@ struct TimelineInput: Sendable {
     var theme: Theme
     /// Needed to resolve which meters the entry shows, so only their resets join the plan.
     var family: WidgetFamilyKind
+    var isSample = false
 }
 
 /// Pure: input plus `now` to timeline entries.
@@ -43,7 +46,8 @@ enum TimelineBuilder {
             meterKeys: input.meterKeys,
             settings: input.settings,
             theme: input.theme,
-            relevance: nil
+            relevance: nil,
+            isSample: input.isSample
         )
     }
 }

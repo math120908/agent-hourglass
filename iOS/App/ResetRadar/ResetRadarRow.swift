@@ -45,14 +45,17 @@ struct ResetRadarRow: View {
                 .padding(.top, 8)
                 .transition(.opacity)
             }
-            HStack(spacing: 3) {
-                Text("Data:")
-                Link("codex-reset.com", destination: URL(string: "https://codex-reset.com")!)
+            // Sample events are made up: no third-party attribution.
+            if !controller.isSample {
+                HStack(spacing: 3) {
+                    Text("Data:")
+                    Link("codex-reset.com", destination: URL(string: "https://codex-reset.com")!)
+                }
+                .font(.system(size: 10))
+                .glassTone()
+                .tint(.secondary)
+                .padding(.top, 4)
             }
-            .font(.system(size: 10))
-            .glassTone()
-            .tint(.secondary)
-            .padding(.top, 4)
         }
         .padding(.horizontal, horizontalPadding)
         .padding(.vertical, 8)

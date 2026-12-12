@@ -15,7 +15,12 @@ struct UsageTimelineProvider: AppIntentTimelineProvider {
     var now: @Sendable () -> Date = { Date() }
     var timeout: TimeInterval = 20
     /// Demo mode (the app's flag): accounts and usage come from `SampleData`; nothing is fetched.
-    var isDemo: @Sendable () -> Bool = { DemoMode.isOn(AppGroup.defaults) }
+    var isDemo: @Sendable () -> Bool = UsageTimelineProvider.demoFlag()
+
+    /// Reads `DemoMode` from the defaults suite `suite` (the App Group's unless a test passes its own).
+    static func demoFlag(suite: String = AppGroup.id) -> @Sendable () -> Bool {
+        { UserDefaults(suiteName: suite).map(DemoMode.isOn) ?? false }
+    }
 
     static let log = Logger(subsystem: "cc.kuoc.agent-hourglass", category: "Widget")
 
@@ -44,7 +49,8 @@ struct UsageTimelineProvider: AppIntentTimelineProvider {
         let entries = if let sample { sample.entries } else { await loadEntries() }
         guard let account = AccountCatalog.resolve(configuration.account?.id, in: entries),
               let cached = sample?.snapshots[account.id] ?? cacheRead(account.id) else { return placeholder(in: context) }
-        let input = makeInput(account: account, snapshot: cached, status: nil, intent: configuration, family: Self.kind(context.family))
+        var input = makeInput(account: account, snapshot: cached, status: nil, intent: configuration, family: Self.kind(context.family))
+        input.isSample = sample != nil
         return TimelineBuilder.entry(input, at: now())
     }
 
@@ -67,7 +73,8 @@ struct UsageTimelineProvider: AppIntentTimelineProvider {
         // No live status (signed out, unsupported, timeout): trust the persisted registry status.
         let status = live ?? Self.persistedStatus(account.status)
         let t = now()
-        let input = makeInput(account: account, snapshot: snapshot, status: status, intent: intent, family: family)
+        var input = makeInput(account: account, snapshot: snapshot, status: status, intent: intent, family: family)
+        input.isSample = sample != nil
         return (TimelineBuilder.entries(input, now: t), TimelinePlan.reloadDate(now: t))
     }
 

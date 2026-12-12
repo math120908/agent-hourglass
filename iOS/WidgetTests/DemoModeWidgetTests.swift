@@ -50,14 +50,46 @@ final class DemoModeWidgetTests: XCTestCase {
         XCTAssertEqual(calls.count, 1) // loadEntries; no account, so no fetch
     }
 
-    /// The default `isDemo` reads the app's flag from App Group defaults.
-    func testDefaultReadsTheAppGroupFlag() {
-        let defaults = AppGroup.defaults
-        let was = DemoMode.isOn(defaults)
-        defer { DemoMode.set(was, in: defaults) }
+    /// `isDemo` follows the app's flag in its defaults suite (a throwaway suite here, the App Group's live).
+    func testDemoFlagReadsTheSuite() throws {
+        let suite = "test.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let isDemo = UsageTimelineProvider.demoFlag(suite: suite)
+        XCTAssertFalse(isDemo())
         DemoMode.set(true, in: defaults)
-        XCTAssertTrue(UsageTimelineProvider().isDemo())
+        XCTAssertTrue(isDemo())
         DemoMode.set(false, in: defaults)
-        XCTAssertFalse(UsageTimelineProvider().isDemo())
+        XCTAssertFalse(isDemo())
+    }
+
+    /// Every demo entry carries the "Sample" tag; live entries never do.
+    func testDemoEntriesAreTaggedSample() async {
+        let demo = await provider(demo: true, calls: Calls()).makeTimeline(intent: SelectAccountMetersIntent(), family: .small)
+        XCTAssertFalse(demo.entries.isEmpty)
+        XCTAssertTrue(demo.entries.allSatisfy(\.isSample))
+        let account = AccountEntry(id: AccountID(rawValue: "claude:real")!, kind: .claude, displayName: "Real", remoteLogin: nil, order: 0, addedAt: now, status: "ok")
+        let snapshot = SampleData.demo(now: now).snapshots[SampleData.claudeMax].map {
+            UsageSnapshot(accountID: account.id, fetchedAt: $0.fetchedAt, plan: $0.plan, meters: $0.meters)
+        }
+        let live = UsageTimelineProvider(
+            fetch: { _ in (snapshot, .fresh) },
+            cacheRead: { _ in nil },
+            loadEntries: { [account] },
+            loadSettings: { (.default, .glass) },
+            now: { [now] in now },
+            timeout: 20,
+            isDemo: { false }
+        )
+        let t = await live.makeTimeline(intent: SelectAccountMetersIntent(), family: .small)
+        XCTAssertFalse(t.entries.isEmpty)
+        XCTAssertFalse(t.entries.contains(where: \.isSample))
+    }
+
+    /// A widget set to a sample account during review falls back to the first real account after Exit.
+    func testSampleAccountIdFallsBackAfterDemo() {
+        let real = AccountEntry(id: AccountID(rawValue: "claude:real")!, kind: .claude, displayName: "Real", remoteLogin: nil, order: 0, addedAt: now, status: "ok")
+        XCTAssertEqual(AccountCatalog.resolve(SampleData.codex.rawValue, in: [real])?.id, real.id)
+        XCTAssertNil(AccountCatalog.resolve(SampleData.codex.rawValue, in: []))
     }
 }
