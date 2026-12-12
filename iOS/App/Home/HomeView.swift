@@ -224,8 +224,9 @@ struct SampleBanner: View {
             Text("Sample data")
                 .font(.subheadline.weight(.semibold))
             Spacer(minLength: 8)
+            // Prominent keeps white-on-accent legible on the dark glass surface.
             Button("Exit", action: exit)
-                .buttonStyle(.bordered)
+                .buttonStyle(.borderedProminent)
                 .controlSize(.small)
                 .accessibilityLabel("Exit sample data")
         }
