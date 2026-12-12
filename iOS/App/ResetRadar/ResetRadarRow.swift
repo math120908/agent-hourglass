@@ -96,7 +96,8 @@ struct ResetRadarRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(e.url == nil)
+            // Not `.disabled`: a row with no link (sample events) keeps its normal look.
+            .allowsHitTesting(e.url != nil)
             .padding(.bottom, isLast ? 2 : 10)
         }
     }
